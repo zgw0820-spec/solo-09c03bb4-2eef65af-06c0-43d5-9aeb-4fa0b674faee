@@ -41,7 +41,7 @@ RUN set -eux; \
     python3 --version
 
 WORKDIR /app
-COPY agent.py runner.py /app/
+COPY agent.py runner.py audit.py /app/
 
 # 代理以 PID 1 运行；容器日志可直接观察认领/编译/回传过程
 CMD ["python3", "/app/agent.py"]

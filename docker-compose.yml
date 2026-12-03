@@ -11,6 +11,7 @@
 #   web             FastAPI 网页 + 任务编排 + 下载门禁（宿主 8000 端口）
 #   worker-deb11    debian:11 工作器，容器内 GCC 10 编译并运行巡检样例
 #   worker-deb12    debian:12 工作器，容器内 GCC 12 编译并运行巡检样例
+#                   并执行“样例核查”（稳定版 + 磁盘/CPU 告警边界对照件）
 # 工作器不暴露端口，通过 compose 内部网络 HTTP 拉取任务、回传结果。
 
 name: gsb-inspect-lab
@@ -26,6 +27,7 @@ services:
       - "8000:8000"
     environment:
       CANDIDATES_DIR: /app/candidates
+      CONTROLS_DIR: /app/controls
       PYTHONUNBUFFERED: "1"
     restart: unless-stopped
     healthcheck:

@@ -97,23 +97,36 @@ def gcc_info(cc: str) -> Dict[str, Any]:
     return info
 
 
-def _compare_case(case: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Any]:
+def compare_case(case: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Any]:
+    """按样例期望（退出码 + 输出片段）比对一次实际运行。
+
+    额外给出 mismatch_kind，供“样例核查”区分检出形态：
+      * "timeout"  —— 样例执行超时（进程被终止）
+      * "rc"       —— 进程正常退出但退出码与预期不符
+      * "output"   —— 退出码相符，但缺少预期的输出/错误片段
+      * None       —— 完全符合预期
+    """
     expect = case.get("expect", {}) or {}
     reasons: List[str] = []
 
     expected_rc = expect.get("rc", 0)
+    kind: Optional[str] = None
     if run["timed_out"]:
+        kind = "timeout"
         reasons.append(f"样例执行超时（>{expect.get('timeout', DEFAULT_SAMPLE_TIMEOUT)}s），进程被终止")
     elif run["rc"] != expected_rc:
+        kind = "rc"
         reasons.append(f"退出码不符：期望 {expected_rc}，实际 {run['rc']}")
 
     stdout = run["stdout"] or ""
     stderr = run["stderr"] or ""
     for needle in expect.get("stdout_contains", []) or []:
         if needle not in stdout:
+            kind = kind or "output"
             reasons.append(f"标准输出缺少期望片段：{needle!r}")
     for needle in expect.get("stderr_contains", []) or []:
         if needle not in stderr:
+            kind = kind or "output"
             reasons.append(f"标准错误缺少期望片段：{needle!r}")
 
     return {
@@ -121,14 +134,21 @@ def _compare_case(case: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Any]:
         "name": case.get("name", case.get("id", "?")),
         "passed": len(reasons) == 0,
         "skipped": False,
+        "mismatch_kind": kind,
         "reasons": reasons,
         "expected_rc": expected_rc,
-        "actual_rc": run["rc"],
+        "actual_rc": None if run["timed_out"] else run["rc"],
+        "expected_stdout_contains": list(expect.get("stdout_contains", []) or []),
+        "expected_stderr_contains": list(expect.get("stderr_contains", []) or []),
         "timed_out": run["timed_out"],
         "duration_ms": run["duration_ms"],
         "stdout": stdout,
         "stderr": stderr,
     }
+
+
+# 兼容旧调用名（candidate 试跑引擎内部使用）
+_compare_case = compare_case
 
 
 def execute_trial(job: Dict[str, Any], work_root: str = "/tmp/gsb-runs") -> Dict[str, Any]:

@@ -147,6 +147,7 @@ def main() -> int:
 
     os.makedirs(args.dl, exist_ok=True)
     os.makedirs(args.root, exist_ok=True)
+    os.makedirs(os.path.dirname(args.index) or ".", exist_ok=True)
 
     if not os.path.exists(args.index):
         log(f"下载索引 {INDEX_URL}")

@@ -88,6 +88,70 @@
       </div>
     </section>
 
+    <!-- 样例核查入口 -->
+    <section class="panel audit-panel" id="audit-panel">
+      <div class="matrix-head">
+        <div>
+          <h2 class="section-title" style="margin:0">样例核查 <span class="section-sub">告警边界是否被样例覆盖</span></h2>
+          <p class="hint" style="margin:6px 0 0">
+            稳定版全部样例通过，也不代表磁盘 90%、CPU 85% 这些告警边界被测到了。
+            本入口在 <b id="audit-profile-label">Debian 12</b> 工作器用 GCC 编译并实跑
+            <b>稳定版</b>与两个<b>对照件</b>（分别把磁盘 90%、CPU 85% 的告警条件从“达到”改为“超过”）。
+            原版通过同一批样例、对照件正常退出却不符预期，才算检出。
+          </p>
+        </div>
+        <div class="matrix-legend">
+          <span class="chip chip-compatible">已检出</span>
+          <span class="chip chip-failed">漏检</span>
+          <span class="chip chip-queued">无法判定</span>
+        </div>
+      </div>
+
+      <div class="audit-controls">
+        <div class="audit-builtin">
+          <div class="audit-subhead">① 勾选内置样例 <span class="hint" id="audit-builtin-count"></span></div>
+          <div id="audit-sample-list" class="audit-sample-list"></div>
+        </div>
+        <div class="audit-custom">
+          <div class="audit-subhead">② 本轮补写一条样例（可选）</div>
+          <label class="audit-field">输入（stdin，每行 <code>key=value</code>）
+            <textarea id="audit-custom-input" rows="7" spellcheck="false" placeholder="node=gw-edge-audit
+cpu_pct=85.0
+mem_pct=50.0
+disk_pct=60.0
+temp_c=58.0
+agent_running=1"></textarea>
+          </label>
+          <div class="audit-inline">
+            <label class="audit-field audit-field-rc">预期退出码
+              <input type="number" id="audit-custom-rc" min="0" max="255" step="1" value="0" />
+            </label>
+            <label class="audit-field">输出片段（stdout，每行一条）
+              <input type="text" id="audit-custom-stdout" placeholder="CHECK cpu_pct 85.00 WARN" />
+            </label>
+            <label class="audit-field">输出片段（stderr，每行一条）
+              <input type="text" id="audit-custom-stderr" placeholder="invalid numeric value for cpu_pct" />
+            </label>
+          </div>
+          <div class="hint">补写的样例会与勾选的内置样例一起参与本轮核查；至少填写一个输出片段。</div>
+        </div>
+      </div>
+
+      <div class="audit-actions">
+        <button id="btn-run-audit" class="btn btn-primary">▶ 开始样例核查（Debian 12 编译 + 实跑）</button>
+        <label class="hint" for="audit-select">查看核查轮次</label>
+        <select id="audit-select" class="select"></select>
+        <span id="audit-badge" class="round-badge">暂无核查</span>
+      </div>
+
+      <div id="audit-empty" class="empty-state">
+        <div class="empty-icon">🔎</div>
+        <p>还没有核查轮次。勾选要核查的内置样例（可再补写一条），点击「开始样例核查」。</p>
+        <p class="hint">核查在 Debian 12 工作器上完成：编译稳定版 + 两个对照件，逐条样例实跑后判定检出/漏检/无法判定。</p>
+      </div>
+      <div id="audit-result" class="audit-result" hidden></div>
+    </section>
+
     <footer class="footer">
       <p>
         交付物：<code>docker-compose.yml</code>（web + worker-deb11 + worker-deb12）·
@@ -115,5 +179,6 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/audit.js"></script>
 </body>
 </html>

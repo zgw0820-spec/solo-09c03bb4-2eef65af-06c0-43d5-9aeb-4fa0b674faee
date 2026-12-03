@@ -35,6 +35,7 @@ function toast(msg, kind = 'info') {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
 }
+window.gwToast = toast;
 
 async function api(path, options) {
   const resp = await fetch(path, options);

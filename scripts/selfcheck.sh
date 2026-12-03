@@ -14,17 +14,21 @@ else
 fi
 echo "==> 使用 Python: $PY ($($PY --version 2>&1))"
 
-echo "==> [1/6] Python 语法编译检查（web / worker / scripts）"
+echo "==> [1/8] Python 语法编译检查（web / worker / scripts）"
 $PY -m py_compile \
   web/app/*.py web/tests/*.py \
-  worker/agent.py worker/runner.py \
-  scripts/e2e_smoke.py scripts/fetch_deb11_toolchain.py
+  worker/agent.py worker/runner.py worker/audit.py \
+  scripts/e2e_smoke.py scripts/e2e_audit.py scripts/fetch_deb11_toolchain.py \
+  scripts/gen_audit_controls.py
 echo "    py_compile OK"
 
-echo "==> [2/6] Shell 脚本语法检查"
+echo "==> [2/8] 样例核查对照件与稳定版生成结果一致"
+$PY scripts/gen_audit_controls.py --check
+
+echo "==> [3/8] Shell 脚本语法检查"
 for s in scripts/*.sh; do bash -n "$s" && echo "    bash -n $s OK"; done
 
-echo "==> [3/6] docker-compose.yml YAML 解析"
+echo "==> [4/8] docker-compose.yml YAML 解析"
 $PY - <<'PYEOF'
 import sys
 try:
@@ -37,12 +41,13 @@ services = sorted(doc["services"].keys())
 assert services == ["web", "worker-deb11", "worker-deb12"], services
 assert doc["services"]["worker-deb11"]["build"]["args"]["BASE_IMAGE"] == "debian:11"
 assert doc["services"]["worker-deb12"]["build"]["args"]["BASE_IMAGE"] == "debian:12"
+assert doc["services"]["web"]["environment"]["CONTROLS_DIR"] == "/app/controls"
 print("    compose 服务:", services)
 PYEOF
 
-echo "==> [4/6] FastAPI API 测试（pytest + TestClient）"
+echo "==> [5/8] FastAPI API 测试（pytest + TestClient，含样例核查判定）"
 if $PY -c "import pytest, fastapi, httpx" 2>/dev/null; then
-  (cd web && "$PY" -m pytest tests/test_api.py -q)
+  (cd web && "$PY" -m pytest tests/ -q)
 else
   echo "    跳过 pytest（缺少 pytest/fastapi/httpx；可在 .venv 中 pip install -r web/requirements.txt pytest httpx）"
 fi
@@ -80,10 +85,10 @@ PYEOF
   return $fail
 }
 
-echo "==> [5/6] 宿主 Debian12 GCC 矩阵（gcc）"
+echo "==> [6/8] 宿主 Debian12 GCC 矩阵（gcc）"
 run_matrix debian12 gcc /tmp/gsb-results/host-deb12 || true
 
-echo "==> [6/6] Debian 11 真实 GCC10 工具链矩阵（若已准备）"
+echo "==> [7/8] Debian 11 真实 GCC10 工具链矩阵（若已准备）"
 DEB11_CC="${DEB11_CC:-/tmp/gsb-dl/deb11-root/deb11-gcc}"
 SELFCHECK_FAIL=0
 if [ -x "$DEB11_CC" ]; then
@@ -99,9 +104,44 @@ else
 fi
 
 echo ""
+echo "==> [8/8] 样例核查对照件编译检查（宿主 GCC）"
+if $PY - <<'PYEOF'
+import json, sys
+sys.path.insert(0, "worker")
+import audit
+doc = json.load(open("candidates/samples.json", encoding="utf-8"))
+base = open("candidates/gw-inspect-v1-stable/gw_inspect.c", encoding="utf-8").read()
+ctrl = open("controls/disk-warn-gt/gw_inspect.c", encoding="utf-8").read()
+job = {
+    "job_id": "selfcheck-control", "round_id": "selfcheck-control", "profile": "host",
+    "baseline": {"source_file": "gw_inspect.c", "source_code": base, "cc": "gcc",
+                 "cflags": ["-std=c11", "-Wall", "-Wextra", "-O2"], "ldflags": []},
+    "controls": [{"id": "control-disk-warn-gt", "label": "磁盘对照件",
+                  "source_file": "gw_inspect.c", "source_code": ctrl}],
+    "samples": doc["cases"],
+}
+res = audit.execute_audit(job, work_root="/tmp/gsb-selfcheck-audit")
+cb = res["controls"][0]
+failed = [s["id"] for s in cb["samples"] if not s["passed"]]
+baseline_ok = all(s["passed"] for s in res["baseline"]["samples"])
+assert res["baseline"]["compile"]["ok"], "稳定版应编译成功"
+assert cb["compile"]["ok"], "磁盘对照件应编译成功"
+assert baseline_ok, "稳定版应通过全部样例"
+assert failed == ["disk-boundary"], f"磁盘对照件应只在 disk-boundary 不符预期，实际 {failed}"
+print(f"    稳定版 9/9 通过；磁盘对照件编译成功且仅 disk-boundary 不符预期（{failed}）")
+PYEOF
+then
+  :
+else
+  SELFCHECK_FAIL=1
+  echo "    !! 样例核查对照件检查失败"
+fi
+
+echo ""
 if [ "$SELFCHECK_FAIL" -eq 0 ]; then
-  echo "==> 自测完成：静态检查 + API 测试 + 双工具链矩阵均通过。"
+  echo "==> 自测完成：静态检查 + API 测试 + 双工具链矩阵 + 样例核查对照件均通过。"
   echo "    完整端到端（启动网页+两个真实 agent）可运行: $PY scripts/e2e_smoke.py"
+  echo "    样例核查端到端（检出/漏检/无法判定）可运行: $PY scripts/e2e_audit.py"
 else
   echo "==> 自测存在失败项，请查看上方输出。"
 fi

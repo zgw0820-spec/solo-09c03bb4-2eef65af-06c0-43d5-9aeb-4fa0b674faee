@@ -12,6 +12,21 @@ class CreateRoundRequest(BaseModel):
     delays: Dict[str, Dict[str, float]] = Field(default_factory=dict)
 
 
+class CustomAuditSample(BaseModel):
+    """值班员本轮补写的一条样例。"""
+    id: Optional[str] = Field(default=None, max_length=64)
+    name: Optional[str] = Field(default=None, max_length=120)
+    input: str = Field(min_length=1, max_length=64 * 1024)
+    rc: int = Field(default=0, ge=0, le=255)
+    stdout_contains: List[str] = Field(default_factory=list)
+    stderr_contains: List[str] = Field(default_factory=list)
+
+
+class CreateAuditRequest(BaseModel):
+    sample_ids: List[str] = Field(default_factory=list)
+    custom_sample: Optional[CustomAuditSample] = None
+
+
 class ClaimRequest(BaseModel):
     profile: str
     worker_id: str = "unknown-worker"

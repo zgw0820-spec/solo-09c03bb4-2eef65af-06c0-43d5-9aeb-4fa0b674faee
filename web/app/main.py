@@ -20,7 +20,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from .artifacts import build_verified_tarball
-from .schemas import CreateRoundRequest, JobDelayRequest, ClaimRequest, StartRequest
+from .schemas import (CreateRoundRequest, JobDelayRequest, ClaimRequest,
+                      StartRequest, CreateAuditRequest)
 from .store import MAX_DELAY_SECONDS, PROFILES, store
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -72,6 +73,39 @@ def api_candidate_source(cid: str) -> Dict[str, Any]:
 @app.get("/api/state")
 def api_state() -> Dict[str, Any]:
     return store.state_snapshot()
+
+
+# ---------------- 值班员：样例核查 ----------------
+
+@app.get("/api/audit/catalog")
+def api_audit_catalog() -> Dict[str, Any]:
+    """样例核查入口的静态信息：基线候选、内置样例清单、两个对照件说明。"""
+    return store.audit_catalog_public()
+
+
+@app.get("/api/audits")
+def api_list_audits() -> Dict[str, Any]:
+    return {"audits": store.list_audits(), "current_audit_id": store.current_audit_id}
+
+
+@app.post("/api/audits", status_code=201)
+def api_create_audit(req: CreateAuditRequest) -> Dict[str, Any]:
+    custom = req.custom_sample.model_dump() if req.custom_sample else None
+    try:
+        audit = store.create_audit(req.sample_ids, custom)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc).strip("'"))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {"audit": audit, "current_audit_id": store.current_audit_id}
+
+
+@app.get("/api/audits/{aid}")
+def api_get_audit(aid: str) -> Dict[str, Any]:
+    audit = store.get_audit(aid)
+    if audit is None:
+        raise HTTPException(404, f"核查轮次不存在: {aid}")
+    return {"audit": audit}
 
 
 @app.get("/api/rounds")

@@ -1,0 +1,80 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "FastAPI 网页启动",
+      "ok": true,
+      "detail": "pid=1875"
+    },
+    {
+      "name": "Debian12 工作器注册在线",
+      "ok": true,
+      "detail": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0"
+    },
+    {
+      "name": "样例核查目录包含两条基线对照件与 9 条内置样例",
+      "ok": true,
+      "detail": "controls=['control-disk-warn-gt', 'control-cpu-warn-gt']"
+    },
+    {
+      "name": "A 轮次结论为“已检出”",
+      "ok": true,
+      "detail": "status=detected"
+    },
+    {
+      "name": "A 磁盘 90% 对照件检出（disk-boundary）",
+      "ok": true,
+      "detail": "disk-boundary"
+    },
+    {
+      "name": "A CPU 85% 对照件检出（补写 cpu-edge 样例）",
+      "ok": true,
+      "detail": "cpu-edge"
+    },
+    {
+      "name": "A 页面可得一条检出样例及预期与实测差异",
+      "ok": true,
+      "detail": "sample=disk-boundary expected_rc=0 control_rc=0 kind=output"
+    },
+    {
+      "name": "A 差异中包含预期输出片段",
+      "ok": true,
+      "detail": "['CHECK disk_pct 90.00 WARN', 'VERDICT=PASS']"
+    },
+    {
+      "name": "A 补写样例进入本轮清单并标记为本轮补写",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B 未触及边界的样例全部完成 → 漏检",
+      "ok": true,
+      "detail": "status=missed missed=2"
+    },
+    {
+      "name": "B 两个对照件均为漏检",
+      "ok": true,
+      "detail": "[('control-disk-warn-gt', 'missed'), ('control-cpu-warn-gt', 'missed')]"
+    },
+    {
+      "name": "C 原版不符预期且无检出证据 → 无法判定",
+      "ok": true,
+      "detail": "status=undetermined"
+    },
+    {
+      "name": "C 无法判定原因指明原版不符预期",
+      "ok": true,
+      "detail": "[\"样例 wrong-expect：原版不符预期（标准输出缺少期望片段：'CHECK cpu_pct 40.00 FAIL'）\"]"
+    },
+    {
+      "name": "状态快照含三次核查历史",
+      "ok": true,
+      "detail": "audits=3"
+    },
+    {
+      "name": "核查不会向普通候选轮次队列混入任务",
+      "ok": true,
+      "detail": "rounds=0"
+    }
+  ]
+}

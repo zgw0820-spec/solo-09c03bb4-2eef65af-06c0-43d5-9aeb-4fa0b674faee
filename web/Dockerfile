@@ -6,6 +6,7 @@ FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     CANDIDATES_DIR=/app/candidates \
+    CONTROLS_DIR=/app/controls \
     STATIC_DIR=/app/app/static
 
 WORKDIR /app
@@ -14,9 +15,10 @@ WORKDIR /app
 COPY web/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir --disable-pip-version-check -r /app/requirements.txt
 
-# 应用代码与内置 C 候选源码/样例
+# 应用代码与内置 C 候选源码/样例、样例核查对照件
 COPY web/app /app/app
 COPY candidates /app/candidates
+COPY controls /app/controls
 
 EXPOSE 8000
 

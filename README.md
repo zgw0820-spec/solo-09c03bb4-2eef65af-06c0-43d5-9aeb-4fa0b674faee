@@ -36,6 +36,25 @@ docker compose up --build
 6. 用轮次下拉查看历史轮次；每次发起试跑都是独立新轮，新轮下载按钮默认锁定，
    必须等新轮自身双端跑完。
 
+### 样例核查入口（告警边界是否被测到）
+
+页面下方的 **「样例核查」** 回答另一个问题：稳定版样例全过，不代表磁盘 90%、CPU 85%
+这些告警边界被样例覆盖了。操作步骤：
+
+1. 勾选内置样例（默认勾选 `disk-boundary` 等边界样例），也可在右侧补写一条样例：
+   填写输入（stdin `key=value`）、预期退出码、stdout/stderr 输出片段；
+2. 点 **「▶ 开始样例核查」**。网页给 **Debian 12 工作器** 各下发两个任务，
+   任务内用本机 GCC 编译 **稳定版** 与对应 **对照件** 并逐条实跑：
+   - `control-disk-warn-gt`：磁盘告警条件由 `>= 90%` 改为 `> 90%`；
+   - `control-cpu-warn-gt`：CPU 告警条件由 `>= 85%` 改为 `> 85%`；
+3. 每个对照件独立判定，先跑完的先显示：
+   - **已检出**：原版在这条样例上符合预期，对照件**正常退出却不符预期**，
+     页面给出该样例的预期与实测差异（退出码、输出片段、双方输出摘录）；
+   - **漏检**：所选样例**全部完成可比运行**且对照件在所有样例上都符合预期；
+   - **无法判定**：未全部完成可比运行（原版不符预期、编译失败、样例超时、
+     或任务尚未回传）。没有检出证据时只等**该项**运行结束再判。
+   某一对照件已检出时，整体结论先显示“已检出”，不等待另一项。
+
 停止：`docker compose down`（加 `-v` 不影响，状态默认存内存，见“限制”）。
 
 > 2026 年 Debian 11 已进入归档：`worker/Dockerfile` 内置兜底逻辑——
@@ -53,6 +72,9 @@ bash scripts/selfcheck.sh
 
 # 完整端到端：启动真实 uvicorn + 两个真实 agent 进程（HTTP 全链路，26 项断言）
 .venv/bin/python scripts/e2e_smoke.py        # 依赖见 web/requirements.txt + pytest/httpx
+
+# 样例核查端到端：真实网页 + 真实 Debian12 agent，覆盖检出/漏检/无法判定（15 项断言）
+.venv/bin/python scripts/e2e_audit.py
 
 # 交互式本地演示（网页 + 两个工作器，Ctrl-C 停止）
 bash scripts/run_local_demo.sh 8000
@@ -78,16 +100,22 @@ web/
   Dockerfile                  # python:3.11-slim + FastAPI/uvicorn
   requirements.txt
   app/
-    main.py                   # FastAPI 路由：页面/候选/轮次/下载/工作器 API
+    main.py                   # FastAPI 路由：页面/候选/轮次/样例核查/下载/工作器 API
     store.py                  # 线程安全内存状态、轮次与任务编排、双端判定、轮次隔离门禁
-    artifacts.py               # 双端通过后生成自包含验证源码包 tar.gz
+    audit_judge.py            # 样例核查判定引擎（检出/漏检/无法判定，纯函数）
+    artifacts.py              # 双端通过后生成自包含验证源码包 tar.gz
     schemas.py                # 请求模型
-    static/                   # index.html + app.js + style.css（原生 JS，无 CDN 依赖）
+    static/                   # index.html + app.js + audit.js + style.css（原生 JS，无 CDN 依赖）
   tests/test_api.py           # 7 个 TestClient 用例（门禁/轮次隔离/延迟/串轮防护）
+  tests/test_audit.py         # 15 个 TestClient 用例（核查目录/参数/三态判定/双对照件独立结论）
 worker/
   Dockerfile                  # ARG BASE_IMAGE=debian:11|debian:12，装 gcc/libc6-dev/python3
   agent.py                    # 工作器代理：注册/心跳/认领/开工/回传（纯标准库，Py3.9+）
   runner.py                   # 编译 + 逐样例运行 + 判定引擎（agent 与本地 CLI 共用）
+  audit.py                    # 样例核查执行引擎：同一工作器上编译稳定版+对照件并逐条实跑
+controls/                     # 两个告警边界对照件源码（由脚本从稳定版派生）
+  disk-warn-gt/gw_inspect.c   # 磁盘 DISK_WARN=90 告警条件 >= 改为 >
+  cpu-warn-gt/gw_inspect.c    # CPU  CPU_WARN=85  告警条件 >= 改为 >
 candidates/
   samples.json                # 三候选共用的 9 条巡检样例（输入 + 期望）
   gw-inspect-v1-stable/       # 候选1：稳定 C11，预期双端 9/9 通过（放行下载）
@@ -95,8 +123,10 @@ candidates/
   gw-inspect-v3-boundary-bug/ # 候选3：磁盘 90% 边界判断 bug，两侧样例均失败
 scripts/
   fetch_deb11_toolchain.py     # 本机真实 Debian11 GCC10 工具链解包辅助
+  gen_audit_controls.py        # 从稳定版派生两个告警边界对照件（--check 校验一致性）
   selfcheck.sh                 # 交付前一键自测
   e2e_smoke.py                 # 真实进程全链路 E2E（26 项断言，产出 docs/e2e-report.json）
+  e2e_audit.py                 # 样例核查全链路 E2E（15 项断言，产出 docs/audit-e2e-report.json）
   run_local_demo.sh            # 无 Docker 本地起整套演示
 docs/SELFTEST.md               # 实现说明、实测记录与未完成项
 ```
@@ -128,12 +158,15 @@ docs/SELFTEST.md               # 实现说明、实测记录与未完成项
 
 值班员：
 
-- `GET /` 网页；`GET /api/health`；`GET /api/state` 全量快照（候选/工作器/轮次/当前轮明细）
+- `GET /` 网页；`GET /api/health`；`GET /api/state` 全量快照（候选/工作器/轮次/核查/当前轮明细）
 - `GET /api/candidates`、`GET /api/candidates/{id}/source`
 - `POST /api/rounds` `{"candidate_ids":[...], "delays":{cid:{"debian11":s,"debian12":s}}}`
 - `GET /api/rounds`、`GET /api/rounds/{rid}`
 - `PATCH /api/jobs/{jid}/delay` `{"delay_seconds":n}`（仅排队中可改，0–120s）
 - `GET /api/rounds/{rid}/candidates/{cid}/download`（门禁；未通过返回 409）
+- `GET /api/audit/catalog` 样例核查入口静态信息（基线候选、内置样例清单、两个对照件）
+- `POST /api/audits` `{"sample_ids":[...], "custom_sample":{"input":..., "rc":n, "stdout_contains":[...], "stderr_contains":[...]}}`
+- `GET /api/audits`、`GET /api/audits/{aid}`（各对照件结论、检出样例的预期/实测差异）
 
 工作器（`worker/agent.py` 调用）：
 

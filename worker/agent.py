@@ -33,6 +33,7 @@ from typing import Any, Dict, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import runner  # noqa: E402
+import audit as audit_engine  # noqa: E402
 
 WEB_BASE_URL = os.environ.get("WEB_BASE_URL", "http://web:8000").rstrip("/")
 PROFILE = os.environ.get("PROFILE", "debian12").strip()
@@ -119,24 +120,35 @@ def send_heartbeat(info: Dict[str, Any]) -> None:
 
 def handle_job(job: Dict[str, Any], info: Dict[str, Any]) -> None:
     job_id = job.get("job_id", "?")
-    cid = (job.get("candidate") or {}).get("id", "?")
+    is_audit = job.get("kind") == "audit"
+    if is_audit:
+        cid = "audit:" + ", ".join(c.get("id", "?") for c in job.get("controls", []))
+    else:
+        cid = (job.get("candidate") or {}).get("id", "?")
     # 工作器自身的 CC 环境变量决定本机实际编译器（Compose 两个容器里都是 gcc，
     # 分别解析为 Debian 11 GCC10 / Debian 12 GCC12；本地自测可指向
     # 解包的 Debian11 GCC10 包装器）。任务载荷里的 cc 仅为清单默认值。
     if isinstance(job.get("candidate"), dict):
         job["candidate"]["cc"] = CC
-    log(f"认领任务 {job_id} candidate={cid} profile={PROFILE} cc={CC} "
-        f"delay={job.get('delay_seconds', 0)}s")
+    if isinstance(job.get("baseline"), dict):
+        job["baseline"]["cc"] = CC
+    log(f"认领任务 {job_id} " + ("kind=audit " if is_audit else f"candidate={cid} ")
+        + f"profile={PROFILE} cc={CC} delay={job.get('delay_seconds', 0)}s")
     http_request("POST", "/api/worker/start",
                  {"job_id": job_id, "worker_id": WORKER_ID}, retries=3)
     try:
-        result = runner.execute_trial(job, work_root=WORK_ROOT)
+        if is_audit:
+            result = audit_engine.execute_audit(job, work_root=os.environ.get(
+                "AUDIT_WORK_ROOT", "/tmp/gsb-audit-runs"))
+        else:
+            result = runner.execute_trial(job, work_root=WORK_ROOT)
     except Exception as exc:  # noqa: BLE001 — 任何执行异常都要回传为失败结果
         traceback.print_exc()
         result = {
             "job_id": job_id,
             "round_id": job.get("round_id", ""),
             "candidate_id": cid,
+            "kind": "audit" if is_audit else "candidate",
             "candidate_name": (job.get("candidate") or {}).get("name", ""),
             "profile": PROFILE,
             "worker_id": WORKER_ID,

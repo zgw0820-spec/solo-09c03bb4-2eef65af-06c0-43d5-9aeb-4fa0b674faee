@@ -19,7 +19,15 @@
 | 单独调慢一项试跑 | 卡片上每候选×每环境延迟输入（建轮次带入）+ 排队任务 `PATCH /api/jobs/{id}/delay`（0–120s） | E2E：V2@deb11 注入 3000ms 实测 `delay_applied_ms=3000`；V3@deb12 1000ms；R3 排队 PATCH 2s 成功并在日志 `delay=2.0s` 生效；终态 PATCH 409 |
 | 另选源码重跑 | 卡片「试跑此源码（双端）」只建含该候选的新轮；「全部试跑」建全量轮；轮次下拉可看历史 | E2E R1=3 候选、R2=仅 V1、R3=仅 V3，三轮独立 |
 | 旧轮结果不能给新轮放行 | 轮次唯一 id；结果校验 round/profile/job 一致；下载只认 URL 的 round_id；源码 SHA256 入任务 | E2E：R1 的 V1 已通过，R2 建后轮次完成前下载 R2/V1 → 409 `ROUND_NOT_VERIFIED`；R2 通过后才 200；R1 旧包始终可下。pytest 含串轮伪造结果 409 |
-| 交付前核对改动并自测、说明实现/实测/未完成 | 本文件 + `README.md` + `scripts/selfcheck.sh` + `scripts/e2e_smoke.py` | 见下 |
+| 交付前核对改动并自测、说明实现/实测/未完成 | 本文件 + `README.md` + `scripts/selfcheck.sh` + `scripts/e2e_smoke.py` + `scripts/e2e_audit.py` | 见下 |
+| **样例核查入口（可勾选内置样例，也可补写一条输入/预期退出码/输出片段）** | `web/app/static/index.html` 底部「样例核查」区 + `audit.js`；`POST /api/audits`；`web/app/store.create_audit` 校验补写样例 | pytest `test_create_audit_with_builtin_and_custom` / `test_custom_only_audit`；E2E A 轮次 |
+| **Debian 12 工作器用 GCC 编译并实跑稳定版与两个对照件** | `worker/audit.py`（`execute_audit`）：同一工作器编译 baseline + control 并逐条 `runner.run_argv` 实跑；任务由 `debian12` 工作器认领 | E2E：真实 GCC `gcc (Debian 12.2.0-14+deb12u1) 12.2.0` 下检出/漏检/无法判定三态 |
+| **两个对照件把磁盘 90%、CPU 85% 告警条件从达到改为超过** | `controls/disk-warn-gt`、`controls/cpu-warn-gt`；`scripts/gen_audit_controls.py` 从稳定版派生并 `--check` 校验 | selfcheck 第 2 步一致性校验；第 8 步真实编译实跑断言 |
+| **原版通过同一样例、对照件正常退出却不符预期才算检出；页面给出一条检出样例及预期和实测差异** | `web/app/audit_judge._sample_diff`：预期(rc + 片段)/原版实测/对照件实测 + 差异摘要；页面 `renderEvidence` | pytest `test_audit_job_payload_and_detected`；E2E A：`disk-boundary` 期望 `CHECK disk_pct 90.00 WARN`，对照件 rc=0 但不符 |
+| **没有检出证据时等该项运行结束再判** | 每个对照件独立任务（`store.create_audit` 建两个 Job）；`judge_control` 在任务非终态时返回 `pending`，不回退漏检 | pytest `test_audit_pending_until_job_terminal` |
+| **所选样例全部完成可比运行才报漏检，否则报无法判定（原版不符预期/编译失败/超时）** | `judge_control`：可比运行 = 稳定版+对照件编译成功、样例实跑无超时、原版全部符合预期 | pytest `test_audit_missed_only_when_all_comparable` / `..._baseline_mismatch` / `..._compile_failure` / `..._timeout`；E2E B/C |
+| **各对照件有结论即可先显示** | `audit_judge.audit_status`：任一对照件检出即 `done`；`judge_audit` 整体优先 detected | pytest `test_audit_shows_detected_before_other_control_finishes` |
+| **用 Docker Compose 启动网页和工作器** | `docker-compose.yml`（web + worker-deb11 + worker-deb12；`CONTROLS_DIR=/app/controls`） | 沙箱无 Docker 守护进程，未实跑；YAML/服务/参数断言 + 等价执行链路本机实跑 |
 
 ## 2. 系统架构与数据流
 
@@ -202,6 +210,47 @@ gw-inspect-v1-stable/VERIFIED.txt
 `docs/sample-verified-bundle.tar.gz`（仅作包格式样例；正式下载始终由
 `/api/rounds/{rid}/candidates/{cid}/download` 按轮次门禁实时生成）。
 
+### 4.8 样例核查（告警边界覆盖）实测
+
+新增能力：网页“样例核查”入口在 **Debian 12 工作器**用 GCC 编译并实跑稳定版 +
+两个对照件（`control-disk-warn-gt` 把磁盘 `>=90%` 改为 `>90%`，
+`control-cpu-warn-gt` 把 CPU `>=85%` 改为 `>85%`），判定检出的告警边界是否被样例覆盖。
+
+实现要点：
+
+- `scripts/gen_audit_controls.py` 从 `gw-inspect-v1-stable/gw_inspect.c` 派生两个对照件，
+  只改一处告警条件；`--check` 保证提交的 `controls/` 与生成结果一致（selfcheck 第 2 步）。
+  两个对照件也用真实 bullseye GCC10 编译验证过（均 rc=0；磁盘对照件在 90.0 输出
+  `CHECK disk_pct 90.00 OK`，与设计一致）。
+- `worker/audit.py` 在同一工作器上编译 baseline + 一个对照件并逐条实跑；
+  `web/app/audit_judge.py` 纯函数判定：**检出** = 原版该样例符合预期且对照件正常退出
+  （非超时）但不符预期；**漏检** = 所选样例全部完成可比运行且对照件全符合预期；
+  **无法判定** = 未完成可比运行（原版不符预期 / 编译失败 / 超时 / 任务未回传）。
+- 每个对照件是**独立任务**，任一检出即先显示整体“已检出”；没有检出证据时只等该项结束。
+- UI：勾选内置样例（默认勾 `disk-boundary`、`mem-boundary-warn`、`normal`），
+  右侧可补写一条（输入 / 预期退出码 / stdout 与 stderr 输出片段），并展示
+  逐样例核查矩阵、对照件结论卡、检出样例的预期/原版实测/对照件实测三栏差异。
+
+实测：
+
+- `web/tests/test_audit.py`：**15 passed**（与原有 7 个 API 用例合计 **22 passed**）。
+  覆盖核查目录（不回传内置样例完整输入）、参数校验（空样例 / 未知样例 / 补写缺片段）、
+  内置+补写、仅补写、检出（双对照件）、单对照件先检出、漏检、原版不符预期、
+  对照件编译失败、样例超时、对照件异常退出（信号终止）不算检出、任务未终态 pending、
+  缺少对照件执行记录、快照。
+- `scripts/e2e_audit.py`：真实 uvicorn + 真实 `worker/agent.py`（profile=debian12，
+  宿主 `gcc (Debian 12.2.0-14+deb12u1) 12.2.0`）→ **15/15 PASS**，报告
+  `docs/audit-e2e-report.json`：
+  - A（检出）：内置 `disk-boundary` + 补写 `cpu-edge`（CPU=85 边界）→ 两对照件均检出；
+    `disk-boundary` 预期 rc=0 且含 `CHECK disk_pct 90.00 WARN`，原版实测 rc=0 符合，
+    磁盘对照件 rc=0 却输出 `CHECK disk_pct 90.00 OK`；CPU 对照件在补写样例检出。
+  - B（漏检）：只选 `normal` + `disk-warn`（不触发 90%/85% 边界）→ 两对照件均漏检。
+  - C（无法判定）：补写一条稳定版不会满足的预期（`CHECK cpu_pct 40.00 FAIL`）→
+    原版不符预期，无检出证据 → 无法判定，原因明确写出该样例原版不符预期。
+- `bash scripts/selfcheck.sh`：8 步全过（含 `controls/` 一致性、真实 Debian11 GCC10
+  矩阵、对照件真实编译断言）。
+- 原有 `scripts/e2e_smoke.py` 回归 **26/26 PASS**，说明核查功能未改变候选试跑/下载门禁。
+
 ## 5. 未能在本沙箱完成的事项（如实说明）
 
 1. **没有实际执行 `docker compose up --build`**：本沙箱无 Docker CLI、无 `/var/run/docker.sock`、
@@ -216,7 +265,14 @@ gw-inspect-v1-stable/VERIFIED.txt
    仅编译器通过包装器换成真实 bullseye GCC10/glibc2.31。
 2. 状态为内存态，web 重启丢失轮次（README“已知限制”已说明，存储接口集中在 `store.py` 可扩展持久化）。
 3. 未做浏览器手工点击（无浏览器环境）；前端逻辑通过静态资源可达性 + 其调用的全部 API
-   由 E2E/pytest 覆盖，DOM 渲染函数经代码审查。
+   由 E2E/pytest 覆盖，DOM 渲染函数经代码审查；`web/app/static/audit.js` 用
+   `node --check` 通过语法校验，页面 `/` 与 `/static/audit.js` 均返回 200。
+4. **样例核查在 Compose 中的真实容器实跑未做**（同第 1 条原因）：核查任务由
+   `worker-deb12` 容器认领，容器内 `CC=gcc` 即 Debian 12 GCC 12；
+   本机用宿主 Debian 12 GCC 12 + 真实 agent 进程执行同一 `worker/audit.py` 引擎，
+   与容器内执行栈等价（差异仅 OS 原生路径与 Python 版本）。`web/Dockerfile` 已
+   增加 `COPY controls /app/controls` 与 `CONTROLS_DIR`，`worker/Dockerfile` 已
+   增加 `COPY audit.py`，均经人工核对。
 
 ## 6. 复现实验命令
 
@@ -230,6 +286,9 @@ python3 /workspace/scripts/fetch_deb11_toolchain.py
 # 全链路 E2E（约 1–2 分钟，自动起停服务/工作器）
 /workspace/.venv/bin/python /workspace/scripts/e2e_smoke.py
 
+# 样例核查 E2E（真实 GCC 编译实跑，检出/漏检/无法判定三态）
+/workspace/.venv/bin/python /workspace/scripts/e2e_audit.py
+
 # Docker 交付路径（在有 Docker 的环境）
-cd /workspace && docker compose up --build   # 然后访问 http://localhost:8000
+cd /workspace && docker compose up --build   # 然后访问 http://localhost:8000，使用页面底部“样例核查”
 ```
